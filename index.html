@@ -27,7 +27,7 @@
   </style>
 </head>
 <body>
-  <h1>🎙️ Reverse Audio Party <span>by Padvovan</span></h1>
+  <h1>🎙️ Reverse Audio Party <span>by Padovan D.</span></h1>
   <p class="subtitle">Registra una frase segreta al contrario e sfida gli amici a ripeterla alla rovescia!<br/>Riascolta i tentativi, vota il più fedele e commenta in diretta nella chat di stanza.</p>
 
   <div class="card">
@@ -73,8 +73,9 @@
 
   <script>
     const DB_URL = 'https://audio-reverse-8b8a9-default-rtdb.europe-west1.firebasedatabase.app';
-    let mediaRecorder, chunks = [], mode = null, lastFwd = '', lastRev = '', currentChallenge = null, unsub = null;
-    let seenMsgIds = new Set(), chatInitialized = false, audioCtx = null;
+    const CHAT_TTL_MS = 5 * 60 * 1000;
+    let mediaRecorder, chunks = [], mode = null, lastFwd = '', lastRev = '', currentChallenge = null, unsub = null, chatPruneTimer = null;
+    let seenMsgIds = new Set(), chatInitialized = false, audioCtx = null, lastChatObj = null;
     const getBase = () => (localStorage.getItem('rap_db') || DB_URL).trim().replace(/\/+$/, '');
     const escapeHtml = s => String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
 
@@ -203,8 +204,31 @@
       });
     }
 
-    function renderChat(chatObj) {
-      const entries = Object.entries(chatObj || {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    function pruneExpiredChat(chatObj, encodedRoom) {
+      const now = Date.now();
+      const active = {};
+      const expiredIds = [];
+      for (const [id, msg] of Object.entries(chatObj || {})) {
+        const ts = Number(msg?.ts || 0);
+        if (!ts || (now - ts) > CHAT_TTL_MS) {
+          expiredIds.push(id);
+        } else {
+          active[id] = msg;
+        }
+      }
+      if (expiredIds.length && encodedRoom) {
+        const base = getBase();
+        expiredIds.forEach(id => {
+          fetch(`${base}/rooms/${encodedRoom}/chat/${encodeURIComponent(id)}.json`, { method: 'DELETE' }).catch(() => {});
+        });
+      }
+      return active;
+    }
+
+    function renderChat(chatObj, encodedRoom = '') {
+      lastChatObj = chatObj || null;
+      const freshChat = pruneExpiredChat(chatObj, encodedRoom);
+      const entries = Object.entries(freshChat).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.ts || 0) - (b.ts || 0));
       const me = (playerName.value.trim() || 'Giocatore');
       let hasNewIncoming = false;
       for (const m of entries) {
@@ -215,7 +239,7 @@
       }
       chatInitialized = true;
       if (hasNewIncoming) playBeep();
-      if (!entries.length) { chatBox.innerHTML = 'Nessun messaggio ancora.'; return; }
+      if (!entries.length) { chatBox.innerHTML = 'Nessun messaggio recente (scadenza automatica dopo 5 minuti).'; return; }
       chatBox.innerHTML = entries.map(m => `<div class="chat-msg"><span class="chat-author">${escapeHtml(m.author || 'Anonimo')}:</span> ${escapeHtml(m.text || '')}</div>`).join('');
       chatBox.scrollTop = chatBox.scrollHeight;
     }
@@ -228,7 +252,8 @@
       }
       const room = encodeURIComponent(rawRoom);
       if (unsub) clearInterval(unsub);
-      seenMsgIds = new Set(); chatInitialized = false;
+      if (chatPruneTimer) clearInterval(chatPruneTimer);
+      seenMsgIds = new Set(); chatInitialized = false; lastChatObj = null;
       if (manualClick) {
         playBeep();
         joinBtn.textContent = '✓ Entrato!';
@@ -238,12 +263,15 @@
       } else {
         roomStatus.textContent = `Stanza "${rawRoom}" attiva.`;
       }
+      chatPruneTimer = setInterval(() => {
+        if (lastChatObj) renderChat(lastChatObj, room);
+      }, 15000);
       let lastRenderKey = '';
       const poll = async () => {
         try {
           const r = await fetch(`${base}/rooms/${room}.json`).then(x => x.json());
-          if (!r) { renderChat(null); return; }
-          renderChat(r.chat);
+          if (!r) { renderChat(null, room); return; }
+          renderChat(r.chat, room);
           if (!r.activeChallengeId || !r.challenges?.[r.activeChallengeId]) return;
           const chId = r.activeChallengeId, ch = r.challenges[chId];
           const renderKey = chId + '_' + JSON.stringify(Object.keys(ch.replies || {})) + '_' + Object.values(ch.replies || {}).map(v => v.votes).join(',');
