@@ -1,0 +1,23 @@
+async function reverseAudioBlob(blob) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+
+  const arrayBuffer = await blob.arrayBuffer();
+  const decoded = await ctx.decodeAudioData(arrayBuffer);
+
+  const reversedBuffer = ctx.createBuffer(
+    decoded.numberOfChannels,
+    decoded.length,
+    decoded.sampleRate
+  );
+
+  for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+    const inputData = decoded.getChannelData(ch);
+    const outputData = reversedBuffer.getChannelData(ch);
+    for (let i = 0, j = decoded.length - 1; i < decoded.length; i++, j--) {
+      outputData[i] = inputData[j];
+    }
+  }
+
+  return audioBufferToWavBlob(reversedBuffer);
+}
