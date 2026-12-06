@@ -17,7 +17,6 @@
 </head>
 <body>
   <h2>🎙️ Reverse Audio Party</h2>
-
   <div class="card">
     <input id="ep" placeholder="Endpoint DB (opzionale, es. https://tuo-db.firebaseio.com)" />
     <div class="row">
@@ -25,27 +24,24 @@
       <button onclick="saveCfg()">Salva Locale</button>
     </div>
   </div>
-
   <div class="card">
-    <h3>1️⃣ Sfida (Chi crea il turno)</h3>
-    <button id="btnRec1" class="rec" onclick="rec(1)">⏺️ Registra Frase</button>
+    <h3>1️⃣ Sfida</h3>
+    <button id="btnRec1" class="rec" onclick="rec(1)">⏺️ Registra</button>
     <button onclick="setRate('rev1', 0.8)">🐢 0.8x</button>
     <button onclick="setRate('rev1', 1.0)">▶️ 1.0x</button>
     <p id="st1">Pronto.</p>
     <audio id="orig1" controls></audio>
     <audio id="rev1" controls></audio>
-    <button class="ok" onclick="sendRoom()">🚀 Invia Sfida nella Stanza</button>
-    <button onclick="loadRoom()">📥 Carica Sfida</button>
+    <button class="ok" onclick="sendRoom()">🚀 Invia nella Stanza</button>
+    <button onclick="loadRoom()">📥 Carica dalla Stanza</button>
   </div>
-
   <div class="card">
-    <h3>2️⃣ Risposta Amici (Imita l'audio al contrario!)</h3>
+    <h3>2️⃣ Risposta Amici</h3>
     <button id="btnRec2" class="rec" onclick="rec(2)">⏺️ Registra Imitazione</button>
-    <p id="st2">Registra come suona al contrario, poi riascoltati girato!</p>
+    <p id="st2">Registra e riascoltati al contrario!</p>
     <audio id="orig2" controls></audio>
     <audio id="rev2" controls></audio>
   </div>
-
   <div class="card">
     <h3>🏆 Punteggio</h3>
     <div class="row" id="scores"></div>
@@ -54,21 +50,12 @@
       <button onclick="addPlayer()">+ Aggiungi</button>
     </div>
   </div>
-
   <script>
     let mr = {}, ch = {}, blobs = {}, players = JSON.parse(localStorage.getItem('rev_pts') || '{"Giocatore 1":0,"Giocatore 2":0}');
     const epEl = document.getElementById('ep'), roomEl = document.getElementById('room');
-    epEl.value = localStorage.getItem('rev_ep') || '';
-    roomEl.value = localStorage.getItem('rev_room') || 'AMICI1';
-
-    function saveCfg() {
-      localStorage.setItem('rev_ep', epEl.value.trim().replace(/\/$/, ''));
-      localStorage.setItem('rev_room', roomEl.value.trim().toUpperCase());
-      alert('Configurazione salvata solo in locale!');
-    }
-
+    epEl.value = localStorage.getItem('rev_ep') || ''; roomEl.value = localStorage.getItem('rev_room') || 'AMICI1';
+    function saveCfg() { localStorage.setItem('rev_ep', epEl.value.trim().replace(/\/$/, '')); localStorage.setItem('rev_room', roomEl.value.trim().toUpperCase()); alert('Salvato in locale!'); }
     function setRate(id, r) { document.getElementById(id).playbackRate = r; }
-
     async function rec(n) {
       const btn = document.getElementById('btnRec' + n);
       if (!mr[n] || mr[n].state === 'inactive') {
@@ -78,64 +65,53 @@
         mr[n].onstop = async () => {
           const b = new Blob(ch[n], { type: mr[n].mimeType });
           document.getElementById('orig' + n).src = URL.createObjectURL(b);
-          blobs[n] = await reverseBlob(b);
+          blobs[n] = await reverseAudioBlob(b);
           document.getElementById('rev' + n).src = URL.createObjectURL(blobs[n]);
-          document.getElementById('st' + n).textContent = 'Pronto! Ascolta il risultato invertito.';
+          document.getElementById('st' + n).textContent = 'Audio invertito pronto!';
         };
         mr[n].start(); btn.textContent = '⏹️ Stop';
-      } else { mr[n].stop(); btn.textContent = n === 1 ? '⏺️ Registra Frase' : '⏺️ Registra Imitazione'; }
+      } else { mr[n].stop(); btn.textContent = n === 1 ? '⏺️ Registra' : '⏺️ Registra Imitazione'; }
     }
-
-    async function reverseBlob(blob) {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      if (ctx.state === 'suspended') await ctx.resume();
-      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
-      const rev = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
-      for (let c = 0; c < buf.numberOfChannels; c++) {
-        const s = buf.getChannelData(c), d = rev.getChannelData(c);
-        for (let i = 0, j = buf.length - 1; i < buf.length; i++, j--) d[i] = s[j];
+    async function reverseAudioBlob(blob) {
+      if (!blob || blob.size === 0) throw new Error("Registrazione vuota");
+      const AudioCtx = window.AudioContext || window.webkitAudioContext, ctx = new AudioCtx();
+      if (ctx.state === "suspended") await ctx.resume();
+      const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+      const reversed = ctx.createBuffer(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
+      for (let c = 0; c < decoded.numberOfChannels; c++) {
+        const inp = decoded.getChannelData(c), out = reversed.getChannelData(c);
+        for (let i = 0, j = decoded.length - 1; i < decoded.length; i++, j--) out[i] = inp[j];
       }
-      const len = rev.length * 2 + 44, v = new DataView(new ArrayBuffer(len)), data = rev.getChannelData(0);
-      const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-      w(0,'RIFF'); v.setUint32(4,len-8,true); w(8,'WAVE'); w(12,'fmt '); v.setUint32(16,16,true);
-      v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,rev.sampleRate,true);
-      v.setUint32(28,rev.sampleRate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
-      w(36,'data'); v.setUint32(40,rev.length*2,true);
-      for (let i = 0, off = 44; i < data.length; i++, off += 2) {
-        const x = Math.max(-1, Math.min(1, data[i]));
-        v.setInt16(off, x < 0 ? x * 0x8000 : x * 0x7FFF, true);
+      const samples = reversed.getChannelData(0), len = samples.length * 2 + 44, view = new DataView(new ArrayBuffer(len));
+      const w = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      w(0,"RIFF"); view.setUint32(4,len-8,true); w(8,"WAVE"); w(12,"fmt "); view.setUint32(16,16,true);
+      view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,reversed.sampleRate,true);
+      view.setUint32(28,reversed.sampleRate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true);
+      w(36,"data"); view.setUint32(40,samples.length*2,true);
+      for (let i = 0, off = 44; i < samples.length; i++, off += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
       }
-      return new Blob([v], { type: 'audio/wav' });
+      return new Blob([view], { type: "audio/wav" });
     }
-
     async function sendRoom() {
       const ep = epEl.value.trim().replace(/\/$/, ''), room = roomEl.value.trim().toUpperCase();
       if (!ep || !blobs[1]) return alert('Inserisci endpoint e registra la sfida!');
       const r = new FileReader();
-      r.onloadend = async () => {
-        await fetch(`${ep}/rooms/${room}.json`, { method: 'PUT', body: JSON.stringify({ audio: r.result }) });
-        alert('Sfida inviata nella stanza ' + room + '!');
-      };
+      r.onloadend = async () => { await fetch(`${ep}/rooms/${room}.json`, { method: 'PUT', body: JSON.stringify({ audio: r.result }) }); alert('Inviato nella stanza ' + room + '!'); };
       r.readAsDataURL(blobs[1]);
     }
-
     async function loadRoom() {
       const ep = epEl.value.trim().replace(/\/$/, ''), room = roomEl.value.trim().toUpperCase();
       if (!ep) return alert('Inserisci endpoint!');
       const d = await (await fetch(`${ep}/rooms/${room}.json`)).json();
       if (d && d.audio) { document.getElementById('rev1').src = d.audio; document.getElementById('st1').textContent = 'Sfida caricata!'; }
     }
-
     function renderScores() {
       localStorage.setItem('rev_pts', JSON.stringify(players));
-      document.getElementById('scores').innerHTML = Object.entries(players).map(([k, v]) =>
-        `<button onclick="players['${k}']++;renderScores()">${k}: ${v} pt (+1)</button>`
-      ).join('');
+      document.getElementById('scores').innerHTML = Object.entries(players).map(([k, v]) => `<button onclick="players['${k}']++;renderScores()">${k}: ${v} pt (+1)</button>`).join('');
     }
-    function addPlayer() {
-      const n = document.getElementById('pname').value.trim();
-      if (n) { players[n] = 0; document.getElementById('pname').value = ''; renderScores(); }
-    }
+    function addPlayer() { const n = document.getElementById('pname').value.trim(); if (n) { players[n] = 0; document.getElementById('pname').value = ''; renderScores(); } }
     renderScores();
   </script>
 </body>
