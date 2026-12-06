@@ -5,114 +5,167 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Reverse Audio Party</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 560px; margin: 1.5rem auto; padding: 1rem; }
-    .card { background: #1e293b; padding: 1rem; border-radius: 12px; margin-bottom: 1rem; }
-    button { background: #3b82f6; color: #fff; border: none; padding: 0.65rem 0.9rem; border-radius: 8px; font-weight: 600; cursor: pointer; margin: 0.25rem 0.25rem 0.25rem 0; }
-    button.rec { background: #ef4444; }
-    button.ok { background: #10b981; }
-    input { width: 100%; padding: 0.55rem; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; box-sizing: border-box; margin-bottom: 0.5rem; }
-    audio { width: 100%; margin-top: 0.4rem; }
-    .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    input, button { padding: 8px 12px; border-radius: 8px; border: 0; margin: 4px 2px; }
+    button { background: #2563eb; color: #fff; cursor: pointer; font-weight: 600; }
+    button.red { background: #dc2626; }
+    button.green { background: #16a34a; }
+    .row { border-top: 1px solid #334155; padding-top: 10px; margin-top: 10px; }
   </style>
 </head>
 <body>
-  <h2>🎙️ Reverse Audio Party</h2>
+  <h1>🎙️ Reverse Audio Party</h1>
+
   <div class="card">
-    <input id="ep" placeholder="Endpoint DB (opzionale, es. https://tuo-db.firebaseio.com)" />
-    <div class="row">
-      <input id="room" placeholder="Stanza (es. AMICI1)" style="flex:1" />
-      <button onclick="saveCfg()">Salva Locale</button>
-    </div>
+    <input id="dbUrl" placeholder="https://tuo-progetto.firebasedatabase.app" style="width:260px" />
+    <button onclick="saveDb()">Salva DB</button>
+    <input id="roomCode" value="AMICI1" placeholder="Stanza" style="width:90px" />
+    <input id="playerName" placeholder="Tuo nome (es. Dario)" style="width:140px" />
+    <button onclick="joinRoom()">Entra</button>
   </div>
+
   <div class="card">
-    <h3>1️⃣ Sfida</h3>
-    <button id="btnRec1" class="rec" onclick="rec(1)">⏺️ Registra</button>
-    <button onclick="setRate('rev1', 0.8)">🐢 0.8x</button>
-    <button onclick="setRate('rev1', 1.0)">▶️ 1.0x</button>
-    <p id="st1">Pronto.</p>
-    <audio id="orig1" controls></audio>
-    <audio id="rev1" controls></audio>
-    <button class="ok" onclick="sendRoom()">🚀 Invia nella Stanza</button>
-    <button onclick="loadRoom()">📥 Carica dalla Stanza</button>
+    <h2>1. Nuova Sfida</h2>
+    <button class="red" id="recChallengeBtn" onclick="toggleRecord('challenge')">● Registra Sfida</button>
+    <audio id="challengeFwd" controls></audio>
+    <audio id="challengeRev" controls></audio><br/>
+    <input id="secretWord" placeholder="Parola/frase segreta (per il finale)" style="width:240px" />
+    <button class="green" onclick="sendChallenge()">Invia Sfida</button>
   </div>
+
   <div class="card">
-    <h3>2️⃣ Risposta Amici</h3>
-    <button id="btnRec2" class="rec" onclick="rec(2)">⏺️ Registra Imitazione</button>
-    <p id="st2">Registra e riascoltati al contrario!</p>
-    <audio id="orig2" controls></audio>
-    <audio id="rev2" controls></audio>
+    <h2>2. Sfida Attiva & Risposte</h2>
+    <div id="activeChallengeBox">Nessuna sfida attiva.</div>
+    <button class="red" id="recReplyBtn" onclick="toggleRecord('reply')">● Registra Risposta</button>
+    <audio id="replyRev" controls></audio>
+    <button class="green" onclick="sendReply()">Invia Risposta</button>
+    <div id="repliesList"></div>
   </div>
+
   <div class="card">
-    <h3>🏆 Punteggio</h3>
-    <div class="row" id="scores"></div>
-    <div class="row" style="margin-top:0.5rem">
-      <input id="pname" placeholder="Nome giocatore" style="flex:1;margin:0" />
-      <button onclick="addPlayer()">+ Aggiungi</button>
-    </div>
+    <h2>3. Rivelazione & Voto</h2>
+    <button onclick="revealWord()">Rivela Parola/Frase</button>
+    <div id="revealedWord" style="margin-top:8px;font-weight:700;"></div>
   </div>
+
   <script>
-    let mr = {}, ch = {}, blobs = {}, players = JSON.parse(localStorage.getItem('rev_pts') || '{"Giocatore 1":0,"Giocatore 2":0}');
-    const epEl = document.getElementById('ep'), roomEl = document.getElementById('room');
-    epEl.value = localStorage.getItem('rev_ep') || ''; roomEl.value = localStorage.getItem('rev_room') || 'AMICI1';
-    function saveCfg() { localStorage.setItem('rev_ep', epEl.value.trim().replace(/\/$/, '')); localStorage.setItem('rev_room', roomEl.value.trim().toUpperCase()); alert('Salvato in locale!'); }
-    function setRate(id, r) { document.getElementById(id).playbackRate = r; }
-    async function rec(n) {
-      const btn = document.getElementById('btnRec' + n);
-      if (!mr[n] || mr[n].state === 'inactive') {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mr[n] = new MediaRecorder(stream); ch[n] = [];
-        mr[n].ondataavailable = e => ch[n].push(e.data);
-        mr[n].onstop = async () => {
-          const b = new Blob(ch[n], { type: mr[n].mimeType });
-          document.getElementById('orig' + n).src = URL.createObjectURL(b);
-          blobs[n] = await reverseAudioBlob(b);
-          document.getElementById('rev' + n).src = URL.createObjectURL(blobs[n]);
-          document.getElementById('st' + n).textContent = 'Audio invertito pronto!';
-        };
-        mr[n].start(); btn.textContent = '⏹️ Stop';
-      } else { mr[n].stop(); btn.textContent = n === 1 ? '⏺️ Registra' : '⏺️ Registra Imitazione'; }
-    }
-    async function reverseAudioBlob(blob) {
-      if (!blob || blob.size === 0) throw new Error("Registrazione vuota");
-      const AudioCtx = window.AudioContext || window.webkitAudioContext, ctx = new AudioCtx();
-      if (ctx.state === "suspended") await ctx.resume();
-      const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-      const reversed = ctx.createBuffer(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
-      for (let c = 0; c < decoded.numberOfChannels; c++) {
-        const inp = decoded.getChannelData(c), out = reversed.getChannelData(c);
-        for (let i = 0, j = decoded.length - 1; i < decoded.length; i++, j--) out[i] = inp[j];
+    let mediaRecorder, chunks = [], mode = null, lastFwd = '', lastRev = '', currentChallenge = null, unsub = null;
+
+    const getBase = () => {
+      const u = (document.getElementById('dbUrl').value || localStorage.getItem('rap_db') || '').trim().replace(/\/+$/, '');
+      if (u) localStorage.setItem('rap_db', u);
+      return u;
+    };
+    document.getElementById('dbUrl').value = localStorage.getItem('rap_db') || '';
+    function saveDb() { if (getBase()) joinRoom(); }
+
+    async function toggleRecord(m) {
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        mediaRecorder.stop();
+        return;
       }
-      const samples = reversed.getChannelData(0), len = samples.length * 2 + 44, view = new DataView(new ArrayBuffer(len));
-      const w = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-      w(0,"RIFF"); view.setUint32(4,len-8,true); w(8,"WAVE"); w(12,"fmt "); view.setUint32(16,16,true);
-      view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,reversed.sampleRate,true);
-      view.setUint32(28,reversed.sampleRate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true);
-      w(36,"data"); view.setUint32(40,samples.length*2,true);
-      for (let i = 0, off = 44; i < samples.length; i++, off += 2) {
-        const s = Math.max(-1, Math.min(1, samples[i]));
+      mode = m;
+      chunks = [];
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+      mediaRecorder.ondataavailable = e => chunks.push(e.data);
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        const ctx = new AudioContext();
+        const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+        const revBuf = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+          const src = buf.getChannelData(c), dst = revBuf.getChannelData(c);
+          for (let i = 0, j = src.length - 1; i < src.length; i++, j--) dst[i] = src[j];
+        }
+        const revWav = audioBufferToWav(revBuf);
+        const fwdData = await blobToDataUrl(blob);
+        const revData = await blobToDataUrl(new Blob([revWav], { type: 'audio/wav' }));
+        if (mode === 'challenge') {
+          lastFwd = fwdData; lastRev = revData;
+          challengeFwd.src = lastFwd; challengeRev.src = lastRev;
+        } else {
+          lastRev = revData;
+          replyRev.src = lastRev;
+        }
+      };
+      mediaRecorder.start();
+    }
+
+    const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+
+    function audioBufferToWav(buffer) {
+      const len = buffer.length * 2, ab = new ArrayBuffer(44 + len), view = new DataView(ab);
+      const ws = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      ws(0, 'RIFF'); view.setUint32(4, 36 + len, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, buffer.sampleRate, true); view.setUint32(28, buffer.sampleRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true); ws(36, 'data'); view.setUint32(40, len, true);
+      const ch = buffer.getChannelData(0); let off = 44;
+      for (let i = 0; i < ch.length; i++, off += 2) {
+        const s = Math.max(-1, Math.min(1, ch[i]));
         view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
       }
-      return new Blob([view], { type: "audio/wav" });
+      return ab;
     }
-    async function sendRoom() {
-      const ep = epEl.value.trim().replace(/\/$/, ''), room = roomEl.value.trim().toUpperCase();
-      if (!ep || !blobs[1]) return alert('Inserisci endpoint e registra la sfida!');
-      const r = new FileReader();
-      r.onloadend = async () => { await fetch(`${ep}/rooms/${room}.json`, { method: 'PUT', body: JSON.stringify({ audio: r.result }) }); alert('Inviato nella stanza ' + room + '!'); };
-      r.readAsDataURL(blobs[1]);
+
+    async function sendChallenge() {
+      const base = getBase(), room = roomCode.value.trim(), author = playerName.value.trim() || 'Giocatore';
+      if (!base || !lastRev) return alert('Imposta DB e registra la sfida.');
+      const res = await fetch(`${base}/rooms/${room}/challenges.json`, {
+        method: 'POST',
+        body: JSON.stringify({ author, revAudio: lastRev, fwdAudio: lastFwd, word: secretWord.value.trim(), createdAt: Date.now() })
+      });
+      const data = await res.json();
+      await fetch(`${base}/rooms/${room}/activeChallengeId.json`, { method: 'PUT', body: JSON.stringify(data.name) });
     }
-    async function loadRoom() {
-      const ep = epEl.value.trim().replace(/\/$/, ''), room = roomEl.value.trim().toUpperCase();
-      if (!ep) return alert('Inserisci endpoint!');
-      const d = await (await fetch(`${ep}/rooms/${room}.json`)).json();
-      if (d && d.audio) { document.getElementById('rev1').src = d.audio; document.getElementById('st1').textContent = 'Sfida caricata!'; }
+
+    async function sendReply() {
+      const base = getBase(), room = roomCode.value.trim(), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
+      if (!base || !currentChallenge || !lastRev) return alert('Serve una sfida attiva e una risposta registrata.');
+      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${user}.json`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: playerName.value.trim() || 'Anonimo', audio: lastRev, votes: 0 })
+      });
     }
-    function renderScores() {
-      localStorage.setItem('rev_pts', JSON.stringify(players));
-      document.getElementById('scores').innerHTML = Object.entries(players).map(([k, v]) => `<button onclick="players['${k}']++;renderScores()">${k}: ${v} pt (+1)</button>`).join('');
+
+    async function voteReply(userKey, currentVotes) {
+      const base = getBase(), room = roomCode.value.trim();
+      if (!base || !currentChallenge) return;
+      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${userKey}/votes.json`, {
+        method: 'PUT',
+        body: JSON.stringify((currentVotes || 0) + 1)
+      });
     }
-    function addPlayer() { const n = document.getElementById('pname').value.trim(); if (n) { players[n] = 0; document.getElementById('pname').value = ''; renderScores(); } }
-    renderScores();
+
+    function revealWord() {
+      revealedWord.textContent = currentChallenge?.word ? `Parola/Frase: "${currentChallenge.word}"` : 'Nessuna parola salvata.';
+    }
+
+    function joinRoom() {
+      const base = getBase(), room = roomCode.value.trim();
+      if (!base || !room) return;
+      if (unsub) clearInterval(unsub);
+      const poll = async () => {
+        const r = await fetch(`${base}/rooms/${room}.json`).then(x => x.json());
+        if (!r || !r.activeChallengeId || !r.challenges?.[r.activeChallengeId]) return;
+        const chId = r.activeChallengeId;
+        currentChallenge = { id: chId, ...r.challenges[chId] };
+        activeChallengeBox.innerHTML = `Sfida di <b>${currentChallenge.author}</b>:<br/><audio src="${currentChallenge.revAudio}" controls></audio>`;
+        const replies = currentChallenge.replies || {};
+        repliesList.innerHTML = Object.entries(replies).map(([k, v]) => `
+          <div class="row">
+            <b>Risposta di ${v.name}</b> — Voti: <b>${v.votes || 0}</b>
+            <button onclick="voteReply('${k}', ${v.votes || 0})">+1 Voto</button><br/>
+            <audio src="${v.audio}" controls></audio>
+          </div>
+        `).join('') || '<p>Ancora nessuna risposta.</p>';
+      };
+      poll();
+      unsub = setInterval(poll, 2000);
+    }
   </script>
 </body>
 </html>
