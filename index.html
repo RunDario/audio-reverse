@@ -1,23 +1,126 @@
-async function reverseAudioBlob(blob) {
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AudioCtx();
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reverse Party Audio</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111827; color: #f9fafb; max-width: 520px; margin: 2rem auto; padding: 1rem; }
+    .card { background: #1f2937; padding: 1.2rem; border-radius: 12px; margin-bottom: 1rem; }
+    button { background: #3b82f6; color: white; border: none; padding: 0.7rem 1rem; border-radius: 8px; font-weight: 600; cursor: pointer; margin: 0.25rem 0; }
+    button.rec { background: #ef4444; }
+    button.sec { background: #10b981; }
+    input { width: 100%; padding: 0.6rem; border-radius: 8px; border: 1px solid #374151; background: #111827; color: white; box-sizing: border-box; margin-bottom: 0.5rem; }
+    audio { width: 100%; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h2>🎙️ Reverse Audio Party</h2>
 
-  const arrayBuffer = await blob.arrayBuffer();
-  const decoded = await ctx.decodeAudioData(arrayBuffer);
+  <div class="card">
+    <label>Endpoint Stanza Online (es. Firebase Realtime DB URL, opzionale):</label>
+    <input id="endpoint" placeholder="https://tuo-progetto-default-rtdb.firebaseio.com" />
+    <input id="room" placeholder="Codice Stanza (es. ABCD)" maxlength="6" />
+    <button onclick="saveConfig()">Salva Configurazione Locale</button>
+  </div>
 
-  const reversedBuffer = ctx.createBuffer(
-    decoded.numberOfChannels,
-    decoded.length,
-    decoded.sampleRate
-  );
+  <div class="card">
+    <button id="btnRec" class="rec" onclick="toggleRecord()">⏺️ Registra Frase</button>
+    <p id="status">Pronto a registrare.</p>
+    <h4>Audio Originale:</h4>
+    <audio id="origAudio" controls></audio>
+    <h4>Audio Al Contrario:</h4>
+    <audio id="revAudio" controls></audio>
+    <button class="sec" onclick="sendToRoom()">🚀 Invia nella Stanza Online</button>
+    <button onclick="loadFromRoom()">📥 Ascolta Ultimo dalla Stanza</button>
+  </div>
 
-  for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
-    const inputData = decoded.getChannelData(ch);
-    const outputData = reversedBuffer.getChannelData(ch);
-    for (let i = 0, j = decoded.length - 1; i < decoded.length; i++, j--) {
-      outputData[i] = inputData[j];
+  <script>
+    let mediaRecorder, chunks = [], reversedWavBlob = null;
+    const epInput = document.getElementById('endpoint');
+    const roomInput = document.getElementById('room');
+    epInput.value = localStorage.getItem('rev_ep') || '';
+    roomInput.value = localStorage.getItem('rev_room') || 'TEST';
+
+    function saveConfig() {
+      localStorage.setItem('rev_ep', epInput.value.trim().replace(/\/$/, ''));
+      localStorage.setItem('rev_room', roomInput.value.trim().toUpperCase());
+      alert('Configurazione salvata in locale (nessun dato nel codice GitHub)!');
     }
-  }
 
-  return audioBufferToWavBlob(reversedBuffer);
-}
+    async function toggleRecord() {
+      const btn = document.getElementById('btnRec');
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        chunks = [];
+        mediaRecorder.ondataavailable = e => chunks.push(e.data);
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(chunks, { type: mediaRecorder.mimeType });
+          document.getElementById('origAudio').src = URL.createObjectURL(blob);
+          reversedWavBlob = await reverseAudio(blob);
+          document.getElementById('revAudio').src = URL.createObjectURL(reversedWavBlob);
+          document.getElementById('status').textContent = 'Audio invertito pronto!';
+        };
+        mediaRecorder.start();
+        btn.textContent = '⏹️ Stop';
+        document.getElementById('status').textContent = 'Registrazione in corso...';
+      } else {
+        mediaRecorder.stop();
+        btn.textContent = '⏺️ Registra Frase';
+      }
+    }
+
+    async function reverseAudio(blob) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      const rev = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const src = buf.getChannelData(c), dst = rev.getChannelData(c);
+        for (let i = 0, j = buf.length - 1; i < buf.length; i++, j--) dst[i] = src[j];
+      }
+      return bufferToWav(rev);
+    }
+
+    function bufferToWav(buffer) {
+      const len = buffer.length * 2 + 44, view = new DataView(new ArrayBuffer(len)), ch = buffer.getChannelData(0);
+      const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, len - 8, true); writeStr(8, 'WAVE'); writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, buffer.sampleRate, true); view.setUint32(28, buffer.sampleRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true); writeStr(36, 'data'); view.setUint32(40, buffer.length * 2, true);
+      for (let i = 0, off = 44; i < ch.length; i++, off += 2) {
+        const s = Math.max(-1, Math.min(1, ch[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return new Blob([view], { type: 'audio/wav' });
+    }
+
+    async function sendToRoom() {
+      const ep = epInput.value.trim().replace(/\/$/, ''), room = roomInput.value.trim().toUpperCase();
+      if (!ep || !reversedWavBlob) return alert('Inserisci endpoint e registra prima un audio!');
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        await fetch(`${ep}/rooms/${room}.json`, {
+          method: 'PUT',
+          body: JSON.stringify({ audio: reader.result, ts: Date.now() })
+        });
+        alert('Inviato agli amici nella stanza ' + room + '!');
+      };
+      reader.readAsDataURL(reversedWavBlob);
+    }
+
+    async function loadFromRoom() {
+      const ep = epInput.value.trim().replace(/\/$/, ''), room = roomInput.value.trim().toUpperCase();
+      if (!ep) return alert('Inserisci endpoint!');
+      const res = await fetch(`${ep}/rooms/${room}.json`);
+      const data = await res.json();
+      if (data && data.audio) {
+        document.getElementById('revAudio').src = data.audio;
+        document.getElementById('status').textContent = 'Audio ricevuto dalla stanza ' + room + '!';
+      } else alert('Nessun audio trovato nella stanza.');
+    }
+  </script>
+</body>
+</html>
