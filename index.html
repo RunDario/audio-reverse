@@ -27,8 +27,8 @@
     <label for="roomCode">Stanza:</label>
     <input id="roomCode" value="AMICI1" placeholder="Stanza" style="width:110px" />
     <input id="playerName" placeholder="Tuo nome (es. Dario)" style="width:150px" />
-    <button id="joinBtn" onclick="joinRoom()">Entra</button>
-    <div class="status" id="roomStatus">Non connesso a nessuna stanza.</div>
+    <button id="joinBtn" onclick="joinRoom(true)">Entra</button>
+    <div class="status" id="roomStatus">Connessione in corso...</div>
   </div>
 
   <div class="card">
@@ -117,17 +117,17 @@
     }
 
     async function sendChallenge() {
-      const base = getBase(), room = roomCode.value.trim(), author = playerName.value.trim() || 'Giocatore';
+      const base = getBase(), room = encodeURIComponent(roomCode.value.trim()), author = playerName.value.trim() || 'Giocatore';
       if (!lastRev) return alert('Registra prima la sfida.');
       sendChallengeBtn.disabled = true;
       const res = await fetch(`${base}/rooms/${room}/challenges.json`, { method: 'POST', body: JSON.stringify({ author, revAudio: lastRev, fwdAudio: lastFwd, word: secretWord.value.trim(), createdAt: Date.now() }) });
       const data = await res.json();
       await fetch(`${base}/rooms/${room}/activeChallengeId.json`, { method: 'PUT', body: JSON.stringify(data.name) });
-      sendChallengeBtn.disabled = false; joinRoom();
+      sendChallengeBtn.disabled = false; joinRoom(false);
     }
 
     async function sendReply() {
-      const base = getBase(), room = roomCode.value.trim(), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
+      const base = getBase(), room = encodeURIComponent(roomCode.value.trim()), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
       if (!currentChallenge || !lastRev) return alert('Serve una sfida attiva e una risposta registrata.');
       sendReplyBtn.disabled = true;
       await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${user}.json`, { method: 'PUT', body: JSON.stringify({ name: playerName.value.trim() || 'Anonimo', audio: lastRev, votes: 0 }) });
@@ -135,7 +135,7 @@
     }
 
     async function voteReply(userKey, currentVotes) {
-      const base = getBase(), room = roomCode.value.trim();
+      const base = getBase(), room = encodeURIComponent(roomCode.value.trim());
       if (!currentChallenge) return;
       await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${userKey}/votes.json`, { method: 'PUT', body: JSON.stringify((currentVotes || 0) + 1) });
     }
@@ -143,11 +143,11 @@
     function revealWord() { revealedWord.textContent = currentChallenge?.word ? `Parola/Frase: "${currentChallenge.word}"` : 'Nessuna parola salvata.'; }
 
     async function sendChat() {
-      const base = getBase(), room = roomCode.value.trim(), text = chatInput.value.trim();
+      const base = getBase(), rawRoom = roomCode.value.trim(), text = chatInput.value.trim();
       const author = playerName.value.trim() || 'Giocatore';
-      if (!room || !text) return;
+      if (!rawRoom || !text) return;
       chatInput.value = '';
-      await fetch(`${base}/rooms/${room}/chat.json`, {
+      await fetch(`${base}/rooms/${encodeURIComponent(rawRoom)}/chat.json`, {
         method: 'POST',
         body: JSON.stringify({ author, text, ts: Date.now() })
       });
@@ -161,30 +161,41 @@
     }
 
     function joinRoom(manualClick = false) {
-      const base = getBase(), room = roomCode.value.trim();
-      if (!room) return;
+      const base = getBase(), rawRoom = roomCode.value.trim();
+      if (!rawRoom) {
+        roomStatus.textContent = '⚠️ Inserisci il nome di una stanza prima di entrare.';
+        return;
+      }
+      const room = encodeURIComponent(rawRoom);
       if (unsub) clearInterval(unsub);
       if (manualClick) {
         joinBtn.textContent = '✓ Entrato!';
-        roomStatus.textContent = `OK! Stanza "${room}" collegata — sincronizzazione attiva.`;
-        setTimeout(() => { joinBtn.textContent = 'Entra'; }, 1200);
+        joinBtn.classList.add('green');
+        roomStatus.textContent = `OK! Stanza "${rawRoom}" collegata — sincronizzazione attiva.`;
+        setTimeout(() => { joinBtn.textContent = 'Entra'; joinBtn.classList.remove('green'); }, 1500);
+      } else {
+        roomStatus.textContent = `Stanza "${rawRoom}" attiva.`;
       }
       let lastRenderKey = '';
       const poll = async () => {
-        const r = await fetch(`${base}/rooms/${room}.json`).then(x => x.json()).catch(() => null);
-        if (!r) return;
-        renderChat(r.chat);
-        if (!r.activeChallengeId || !r.challenges?.[r.activeChallengeId]) return;
-        const chId = r.activeChallengeId, ch = r.challenges[chId];
-        const renderKey = chId + '_' + JSON.stringify(Object.keys(ch.replies || {})) + '_' + Object.values(ch.replies || {}).map(v => v.votes).join(',') + '_' + JSON.stringify(Object.keys(r.chat || {}));
-        if (renderKey === lastRenderKey) return;
-        lastRenderKey = renderKey;
-        currentChallenge = { id: chId, ...ch };
-        activeChallengeBox.innerHTML = `Sfida di <b>${escapeHtml(ch.author)}</b>:<br/><audio src="${ch.revAudio}" controls></audio>`;
-        const replies = ch.replies || {};
-        repliesList.innerHTML = Object.entries(replies).map(([k, v]) => `
-          <div class="row"><b>Risposta di ${escapeHtml(v.name)}</b> — Voti: <b>${v.votes || 0}</b> <button onclick="voteReply('${k}', ${v.votes || 0})">+1 Voto</button><audio src="${v.audio}" controls></audio></div>
-        `).join('') || '<p>Ancora nessuna risposta.</p>';
+        try {
+          const r = await fetch(`${base}/rooms/${room}.json`).then(x => x.json());
+          if (!r) { renderChat(null); return; }
+          renderChat(r.chat);
+          if (!r.activeChallengeId || !r.challenges?.[r.activeChallengeId]) return;
+          const chId = r.activeChallengeId, ch = r.challenges[chId];
+          const renderKey = chId + '_' + JSON.stringify(Object.keys(ch.replies || {})) + '_' + Object.values(ch.replies || {}).map(v => v.votes).join(',');
+          if (renderKey === lastRenderKey) return;
+          lastRenderKey = renderKey;
+          currentChallenge = { id: chId, ...ch };
+          activeChallengeBox.innerHTML = `Sfida di <b>${escapeHtml(ch.author)}</b>:<br/><audio src="${ch.revAudio}" controls></audio>`;
+          const replies = ch.replies || {};
+          repliesList.innerHTML = Object.entries(replies).map(([k, v]) => `
+            <div class="row"><b>Risposta di ${escapeHtml(v.name)}</b> — Voti: <b>${v.votes || 0}</b> <button onclick="voteReply('${k}', ${v.votes || 0})">+1 Voto</button><audio src="${v.audio}" controls></audio></div>
+          `).join('') || '<p>Ancora nessuna risposta.</p>';
+        } catch (e) {
+          roomStatus.textContent = '⚠️ Errore di connessione al database.';
+        }
       };
       poll(); unsub = setInterval(poll, 2000);
     }
