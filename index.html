@@ -20,10 +20,9 @@
   <h1>🎙️ Reverse Audio Party</h1>
 
   <div class="card">
-    <input id="dbUrl" placeholder="https://tuo-progetto.firebasedatabase.app" style="width:250px" />
-    <button onclick="saveDb()">Salva DB</button>
-    <input id="roomCode" value="AMICI1" placeholder="Stanza" style="width:85px" />
-    <input id="playerName" placeholder="Tuo nome (es. Dario)" style="width:140px" />
+    <label for="roomCode">Stanza:</label>
+    <input id="roomCode" value="AMICI1" placeholder="Stanza" style="width:110px" />
+    <input id="playerName" placeholder="Tuo nome (es. Dario)" style="width:150px" />
     <button onclick="joinRoom()">Entra</button>
   </div>
 
@@ -52,28 +51,16 @@
   </div>
 
   <script>
+    const DB_URL = 'https://audio-reverse-8b8a9-default-rtdb.europe-west1.firebasedatabase.app';
     let mediaRecorder, chunks = [], mode = null, lastFwd = '', lastRev = '', currentChallenge = null, unsub = null;
-
-    const getBase = () => {
-      const u = (document.getElementById('dbUrl').value || localStorage.getItem('rap_db') || '').trim().replace(/\/+$/, '');
-      if (u) localStorage.setItem('rap_db', u);
-      return u;
-    };
-    document.getElementById('dbUrl').value = localStorage.getItem('rap_db') || '';
-    function saveDb() { if (getBase()) joinRoom(); }
+    const getBase = () => (localStorage.getItem('rap_db') || DB_URL).trim().replace(/\/+$/, '');
 
     async function toggleRecord(m) {
-      if (mediaRecorder && mediaRecorder.state === 'recording') {
-        mediaRecorder.stop();
-        return;
-      }
-      mode = m;
-      chunks = [];
-      sendChallengeBtn.disabled = true;
-      sendReplyBtn.disabled = true;
+      if (mediaRecorder && mediaRecorder.state === 'recording') { mediaRecorder.stop(); return; }
+      mode = m; chunks = [];
+      sendChallengeBtn.disabled = true; sendReplyBtn.disabled = true;
       const btn = m === 'challenge' ? recChallengeBtn : recReplyBtn;
       btn.textContent = '■ Stop';
-
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaRecorder = new MediaRecorder(stream);
       mediaRecorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
@@ -83,32 +70,18 @@
         const blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
         const tmpCtx = new AudioContext();
         const rawBuf = await tmpCtx.decodeAudioData(await blob.arrayBuffer());
-
-        // Ricampiona a 16kHz mono per file leggero e invio completo
         const targetRate = 16000;
         const offCtx = new OfflineAudioContext(1, Math.ceil(rawBuf.duration * targetRate), targetRate);
         const srcNode = offCtx.createBufferSource();
-        srcNode.buffer = rawBuf;
-        srcNode.connect(offCtx.destination);
-        srcNode.start();
+        srcNode.buffer = rawBuf; srcNode.connect(offCtx.destination); srcNode.start();
         const resampled = await offCtx.startRendering();
-
         const revBuf = offCtx.createBuffer(1, resampled.length, targetRate);
         const src = resampled.getChannelData(0), dst = revBuf.getChannelData(0);
         for (let i = 0, j = src.length - 1; i < src.length; i++, j--) dst[i] = src[j];
-
         const fwdData = await blobToDataUrl(new Blob([audioBufferToWav(resampled)], { type: 'audio/wav' }));
         const revData = await blobToDataUrl(new Blob([audioBufferToWav(revBuf)], { type: 'audio/wav' }));
-
-        if (mode === 'challenge') {
-          lastFwd = fwdData; lastRev = revData;
-          challengeFwd.src = lastFwd; challengeRev.src = lastRev;
-          sendChallengeBtn.disabled = false;
-        } else {
-          lastRev = revData;
-          replyRev.src = lastRev;
-          sendReplyBtn.disabled = false;
-        }
+        if (mode === 'challenge') { lastFwd = fwdData; lastRev = revData; challengeFwd.src = lastFwd; challengeRev.src = lastRev; sendChallengeBtn.disabled = false; }
+        else { lastRev = revData; replyRev.src = lastRev; sendReplyBtn.disabled = false; }
       };
       mediaRecorder.start();
     }
@@ -132,52 +105,39 @@
 
     async function sendChallenge() {
       const base = getBase(), room = roomCode.value.trim(), author = playerName.value.trim() || 'Giocatore';
-      if (!base || !lastRev) return alert('Imposta DB e registra la sfida.');
+      if (!lastRev) return alert('Registra prima la sfida.');
       sendChallengeBtn.disabled = true;
-      const res = await fetch(`${base}/rooms/${room}/challenges.json`, {
-        method: 'POST',
-        body: JSON.stringify({ author, revAudio: lastRev, fwdAudio: lastFwd, word: secretWord.value.trim(), createdAt: Date.now() })
-      });
+      const res = await fetch(`${base}/rooms/${room}/challenges.json`, { method: 'POST', body: JSON.stringify({ author, revAudio: lastRev, fwdAudio: lastFwd, word: secretWord.value.trim(), createdAt: Date.now() }) });
       const data = await res.json();
       await fetch(`${base}/rooms/${room}/activeChallengeId.json`, { method: 'PUT', body: JSON.stringify(data.name) });
-      sendChallengeBtn.disabled = false;
-      joinRoom();
+      sendChallengeBtn.disabled = false; joinRoom();
     }
 
     async function sendReply() {
       const base = getBase(), room = roomCode.value.trim(), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
-      if (!base || !currentChallenge || !lastRev) return alert('Serve una sfida attiva e una risposta registrata.');
+      if (!currentChallenge || !lastRev) return alert('Serve una sfida attiva e una risposta registrata.');
       sendReplyBtn.disabled = true;
-      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${user}.json`, {
-        method: 'PUT',
-        body: JSON.stringify({ name: playerName.value.trim() || 'Anonimo', audio: lastRev, votes: 0 })
-      });
+      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${user}.json`, { method: 'PUT', body: JSON.stringify({ name: playerName.value.trim() || 'Anonimo', audio: lastRev, votes: 0 }) });
       sendReplyBtn.disabled = false;
     }
 
     async function voteReply(userKey, currentVotes) {
       const base = getBase(), room = roomCode.value.trim();
-      if (!base || !currentChallenge) return;
-      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${userKey}/votes.json`, {
-        method: 'PUT',
-        body: JSON.stringify((currentVotes || 0) + 1)
-      });
+      if (!currentChallenge) return;
+      await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${userKey}/votes.json`, { method: 'PUT', body: JSON.stringify((currentVotes || 0) + 1) });
     }
 
-    function revealWord() {
-      revealedWord.textContent = currentChallenge?.word ? `Parola/Frase: "${currentChallenge.word}"` : 'Nessuna parola salvata.';
-    }
+    function revealWord() { revealedWord.textContent = currentChallenge?.word ? `Parola/Frase: "${currentChallenge.word}"` : 'Nessuna parola salvata.'; }
 
     function joinRoom() {
       const base = getBase(), room = roomCode.value.trim();
-      if (!base || !room) return;
+      if (!room) return;
       if (unsub) clearInterval(unsub);
       let lastRenderKey = '';
       const poll = async () => {
         const r = await fetch(`${base}/rooms/${room}.json`).then(x => x.json());
         if (!r || !r.activeChallengeId || !r.challenges?.[r.activeChallengeId]) return;
-        const chId = r.activeChallengeId;
-        const ch = r.challenges[chId];
+        const chId = r.activeChallengeId, ch = r.challenges[chId];
         const renderKey = chId + '_' + JSON.stringify(Object.keys(ch.replies || {})) + '_' + Object.values(ch.replies || {}).map(v => v.votes).join(',');
         if (renderKey === lastRenderKey) return;
         lastRenderKey = renderKey;
@@ -185,16 +145,12 @@
         activeChallengeBox.innerHTML = `Sfida di <b>${ch.author}</b>:<br/><audio src="${ch.revAudio}" controls></audio>`;
         const replies = ch.replies || {};
         repliesList.innerHTML = Object.entries(replies).map(([k, v]) => `
-          <div class="row">
-            <b>Risposta di ${v.name}</b> — Voti: <b>${v.votes || 0}</b>
-            <button onclick="voteReply('${k}', ${v.votes || 0})">+1 Voto</button>
-            <audio src="${v.audio}" controls></audio>
-          </div>
+          <div class="row"><b>Risposta di ${v.name}</b> — Voti: <b>${v.votes || 0}</b> <button onclick="voteReply('${k}', ${v.votes || 0})">+1 Voto</button><audio src="${v.audio}" controls></audio></div>
         `).join('') || '<p>Ancora nessuna risposta.</p>';
       };
-      poll();
-      unsub = setInterval(poll, 2000);
+      poll(); unsub = setInterval(poll, 2000);
     }
+    joinRoom();
   </script>
 </body>
 </html>
