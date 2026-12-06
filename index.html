@@ -2,12 +2,15 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Reverse Audio Party</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Reverse Audio Party by Padvovan</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 720px; margin: 20px auto; padding: 0 16px; }
+    h1 { margin-bottom: 6px; font-size: 1.65rem; }
+    h1 span { font-size: 1rem; font-weight: 500; color: #94a3b8; }
+    .subtitle { color: #cbd5e1; font-size: 0.95rem; line-height: 1.4; margin-top: 0; margin-bottom: 18px; }
     .card { background: #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-    input, button { padding: 8px 12px; border-radius: 8px; border: 0; margin: 4px 2px; }
+    input, button { padding: 10px 12px; border-radius: 8px; border: 0; margin: 4px 2px; font-size: 16px; }
     button { background: #2563eb; color: #fff; cursor: pointer; font-weight: 600; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.red { background: #dc2626; }
@@ -24,14 +27,15 @@
   </style>
 </head>
 <body>
-  <h1>🎙️ Reverse Audio Party</h1>
+  <h1>🎙️ Reverse Audio Party <span>by Padvovan</span></h1>
+  <p class="subtitle">Registra una frase segreta al contrario e sfida gli amici a ripeterla alla rovescia!<br/>Riascolta i tentativi, vota il più fedele e commenta in diretta nella chat di stanza.</p>
 
   <div class="card">
     <label for="roomCode">Stanza:</label>
-    <input id="roomCode" value="AMICI1" placeholder="Stanza" style="width:110px" />
-    <input id="playerName" placeholder="Tuo nome (es. Dario)" style="width:150px" />
+    <input id="roomCode" value="" placeholder="Nome stanza" style="width:130px" />
+    <input id="playerName" placeholder="Tuo nome" style="width:140px" />
     <button id="joinBtn" onclick="joinRoom(true)">Entra</button>
-    <div class="status" id="roomStatus">Connessione in corso...</div>
+    <div class="status" id="roomStatus">Inserisci il nome della stanza e premi Entra.</div>
   </div>
 
   <div class="card">
@@ -60,7 +64,7 @@
 
   <div class="card">
     <h2>💬 Chat Stanza</h2>
-    <div class="chat-box" id="chatBox">Nessun messaggio ancora.</div>
+    <div class="chat-box" id="chatBox">Entra in una stanza per leggere la chat.</div>
     <div class="chat-form">
       <input id="chatInput" placeholder="Scrivi un messaggio..." onkeydown="if(event.key==='Enter') sendChat()" />
       <button class="green" onclick="sendChat()">➤ Invia</button>
@@ -74,20 +78,36 @@
     const getBase = () => (localStorage.getItem('rap_db') || DB_URL).trim().replace(/\/+$/, '');
     const escapeHtml = s => String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
 
-    function playBeep() {
+    function unlockAudio() {
       try {
         audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === 'suspended') audioCtx.resume();
+        const buf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(audioCtx.destination);
+        src.start(0);
+      } catch (e) {}
+    }
+    ['touchstart', 'pointerdown', 'click', 'keydown'].forEach(ev =>
+      document.addEventListener(ev, unlockAudio, { passive: true })
+    );
+
+    function playBeep() {
+      try {
+        unlockAudio();
+        const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.16);
+        osc.frequency.setValueAtTime(880, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.22, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.17);
+        osc.start(now);
+        osc.stop(now + 0.19);
       } catch (e) {}
     }
 
@@ -140,8 +160,10 @@
     }
 
     async function sendChallenge() {
-      const base = getBase(), room = encodeURIComponent(roomCode.value.trim()), author = playerName.value.trim() || 'Giocatore';
+      const base = getBase(), rawRoom = roomCode.value.trim(), author = playerName.value.trim() || 'Giocatore';
+      if (!rawRoom) return alert('Inserisci prima il nome della stanza.');
       if (!lastRev) return alert('Registra prima la sfida.');
+      const room = encodeURIComponent(rawRoom);
       sendChallengeBtn.disabled = true;
       const res = await fetch(`${base}/rooms/${room}/challenges.json`, { method: 'POST', body: JSON.stringify({ author, revAudio: lastRev, fwdAudio: lastFwd, word: secretWord.value.trim(), createdAt: Date.now() }) });
       const data = await res.json();
@@ -150,16 +172,19 @@
     }
 
     async function sendReply() {
-      const base = getBase(), room = encodeURIComponent(roomCode.value.trim()), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
+      const base = getBase(), rawRoom = roomCode.value.trim(), user = (playerName.value.trim() || 'Anonimo').replace(/[.#$/[\]]/g, '_');
+      if (!rawRoom) return alert('Inserisci prima il nome della stanza.');
       if (!currentChallenge || !lastRev) return alert('Serve una sfida attiva e una risposta registrata.');
+      const room = encodeURIComponent(rawRoom);
       sendReplyBtn.disabled = true;
       await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${user}.json`, { method: 'PUT', body: JSON.stringify({ name: playerName.value.trim() || 'Anonimo', audio: lastRev, votes: 0 }) });
       sendReplyBtn.disabled = false;
     }
 
     async function voteReply(userKey, currentVotes) {
-      const base = getBase(), room = encodeURIComponent(roomCode.value.trim());
-      if (!currentChallenge) return;
+      const base = getBase(), rawRoom = roomCode.value.trim();
+      if (!rawRoom || !currentChallenge) return;
+      const room = encodeURIComponent(rawRoom);
       await fetch(`${base}/rooms/${room}/challenges/${currentChallenge.id}/replies/${userKey}/votes.json`, { method: 'PUT', body: JSON.stringify((currentVotes || 0) + 1) });
     }
 
@@ -168,7 +193,8 @@
     async function sendChat() {
       const base = getBase(), rawRoom = roomCode.value.trim(), text = chatInput.value.trim();
       const author = playerName.value.trim() || 'Giocatore';
-      if (!rawRoom || !text) return;
+      if (!rawRoom) { roomStatus.textContent = '⚠️ Inserisci il nome di una stanza prima di scrivere.'; return; }
+      if (!text) return;
       playBeep();
       chatInput.value = '';
       await fetch(`${base}/rooms/${encodeURIComponent(rawRoom)}/chat.json`, {
@@ -196,7 +222,10 @@
 
     function joinRoom(manualClick = false) {
       const base = getBase(), rawRoom = roomCode.value.trim();
-      if (!rawRoom) { roomStatus.textContent = '⚠️ Inserisci il nome di una stanza prima di entrare.'; return; }
+      if (!rawRoom) {
+        if (manualClick) roomStatus.textContent = '⚠️ Inserisci il nome di una stanza prima di entrare.';
+        return;
+      }
       const room = encodeURIComponent(rawRoom);
       if (unsub) clearInterval(unsub);
       seenMsgIds = new Set(); chatInitialized = false;
@@ -232,7 +261,6 @@
       };
       poll(); unsub = setInterval(poll, 2000);
     }
-    joinRoom(false);
   </script>
 </body>
 </html>
